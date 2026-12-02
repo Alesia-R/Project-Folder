@@ -14,6 +14,15 @@ const map = L.map('map', { preferCanvas: true })
   el.style.pointerEvents = 'none';
 });
 
+// The coloured land patches (Thiessen polygons) show on the map only while the side panel's
+// "Want to learn about the transportation land area...?" section is open. It starts closed.
+(function linkPatchesToLandSection() {
+  const land = document.querySelector('.land-details');
+  const show = function () { map.getPane('patches').style.display = land && land.open ? '' : 'none'; };
+  if (land) { land.addEventListener('toggle', show); }
+  show();
+})();
+
 // Esri World Light Gray Canvas: a pale grey street map, with its labels drawn above the coloured patches.
 // No API key needed. Its tiles stop at zoom 16, so closer zooms enlarge them.
 const ESRI_GRAY = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/';
@@ -80,6 +89,16 @@ let metroById = {};      // metro_id -> marker
 let disruptionLayer;     // red segments and dashed lines drawn over the metro lines
 let selection = null;    // { latlng, radius, label }: the circle chosen by location, metro click or search
 let selectCircle;        // the circle drawn for it
+let moveHandle;          // the round handle in the middle of the circle: drag it to move the circle
+let metroLinePolylines = {};   // line name -> the full métro line on the map (yellow)
+let metroLineCasings = {};     // line name -> its faint dark edge underneath
+let networkLayer;        // the métro lines cut to the circle (bold), Morphocode-style
+let downStations = new Set();   // metro_ids closed by an STM disruption right now
+let busRoutes = null;    // [{ route, pts (Web Mercator), bounds }]: one shape per bus route and direction
+let busStops = null;     // [{ latlng, p (Web Mercator) }]
+let busFailed = false;   // the bus files did not load
+let busLayer;            // the bus routes and stops cut to the circle (Morphocode's "Bus network")
+const BUS_BLUE = '#2F3BD9';
 let bixiMissing = false; // the BIXI station file did not load: the map shows only the metro and STM status
 let patchLayer;          // the coloured land patches inside the circle
 let overviewQueued = false;
@@ -282,16 +301,23 @@ function renderMetroAlerts(allAlerts) {
 function metroIcon(lines, down) {
   return L.divIcon({
     className: 'metro' + (lines.length > 1 ? ' transfer' : '') + (down ? ' down' : ''),
-    html: '<span style="background:' + (down ? '#d62728' : lineColours[lines[0]]) + '">M</span>',
+    html: '<span style="border-color:' + stationRing(lines) + '">M</span>',   // white, ringed in the line's colour (red when disrupted)
     iconSize: [24, 24]   // 24 px tap area (WCAG 2.5.8); the visible square inside stays 14 px
   });
 }
 
-// Computers: small round dots along the lines, drawn on the map canvas. Transfer stations are white with a black ring.
-function metroDotStyle(lines, down) {
-  if (down) { return { radius: 7, weight: 2.5, color: '#7a0000', fillColor: '#d62728', fillOpacity: 1 }; }
-  if (lines.length > 1) { return { radius: 7, weight: 2.5, color: '#000000', fillColor: '#ffffff', fillOpacity: 1 }; }
-  return { radius: 6, weight: 2, color: '#ffffff', fillColor: lineColours[lines[0]], fillOpacity: 1 };
+// Station dots (Morphocode-style): white with a ring in the line's STM colour; transfer stations are larger, with a black ring.
+// A disrupted station is red. Outside a chosen circle the dots fade back, like the lines.
+function stationRing(lines) {
+  return lines.length > 1 ? '#111111' : lineColours[lines[0]];
+}
+
+function metroDotStyle(lines, down, faded) {
+  if (down) { return { radius: 7, weight: 2.5, color: '#7a0000', fillColor: '#d62728', fillOpacity: 1, opacity: 1 }; }
+  return {
+    radius: lines.length > 1 ? 7 : 5.5, weight: 3, color: stationRing(lines), fillColor: '#ffffff',
+    opacity: faded ? 0.45 : 1, fillOpacity: faded ? 0.6 : 1
+  };
 }
 
 // Phones: dots when zoomed out, "M" icons when zoomed in. Computers always show the dots.
@@ -299,8 +325,31 @@ function showingIcons() {
   return !!metroIconLayer && map.getZoom() >= M_ICON_ZOOM;
 }
 
+// ---- Layer switches ("Show on the map" in the "I want to..." panel) ----------------------------------------
+// Bixi: the station dots. Métro: lines, stations and disruption marks. Bus: the routes and stops inside the circle.
+// Lines live in their own panes, so hiding a pane hides them; the dots are layers added to or removed from the map.
+const layerShown = { bixi: true, metro: true, bus: true };
+
+function setLayerShown(name, on) {
+  layerShown[name] = on;
+  if (name === 'bixi' && stationsLayer) {
+    if (on) { map.addLayer(stationsLayer); refilter(); } else { map.removeLayer(stationsLayer); }
+  }
+  if (name === 'metro') {
+    ['metroLines', 'network'].forEach(function (pane) { if (map.getPane(pane)) { map.getPane(pane).style.display = on ? '' : 'none'; } });
+    updateMetroView();
+  }
+  if (name === 'bus' && map.getPane('busNetwork')) {
+    map.getPane('busNetwork').style.display = on ? '' : 'none';
+  }
+}
+
 function updateMetroView() {
   if (!metroLayer) { return; }
+  if (!layerShown.metro) {   // switched off: neither the dots nor the "M" icons
+    [metroLayer, metroIconLayer].forEach(function (group) { if (group && map.hasLayer(group)) { map.removeLayer(group); } });
+    return;
+  }
   const icons = showingIcons();
   if (icons && map.hasLayer(metroLayer)) { map.removeLayer(metroLayer); }
   if (!icons && !map.hasLayer(metroLayer)) { map.addLayer(metroLayer); }
@@ -318,14 +367,21 @@ function latLngsFor(ids) {
   return ids.map(function (id) { return metroById[id].getLatLng(); });
 }
 
-// One polyline per line, through its stations in order, under the BIXI dots.
+// One polyline per line, through its stations in order, under the BIXI dots. Each line in its STM colour, drawn
+// Morphocode-style: a medium-bold line with a faint dark edge (so the yellow line still shows on the light grey basemap).
 function drawMetroLines() {
   map.createPane('metroLines').style.zIndex = 350;
   Object.keys(lineOrder).forEach(function (line) {
-    L.polyline(latLngsFor(lineOrder[line]), {
-      pane: 'metroLines', color: lineColours[line], weight: 3, opacity: 0.8, interactive: false
+    const latlngs = latLngsFor(lineOrder[line]);
+    metroLineCasings[line] = L.polyline(latlngs, {
+      pane: 'metroLines', color: '#111111', weight: 6.5, opacity: 0.25, interactive: false, lineCap: 'round'
+    }).addTo(map);
+    metroLinePolylines[line] = L.polyline(latlngs, {
+      pane: 'metroLines', color: lineColours[line], weight: 4.5, opacity: 1, interactive: false, lineCap: 'round'
     }).addTo(map);
   });
+  map.createPane('network').style.zIndex = 355;   // the métro inside the circle, just above the full lines
+  networkLayer = L.layerGroup().addTo(map);
   disruptionLayer = L.layerGroup().addTo(map);
 }
 
@@ -336,13 +392,15 @@ function updateMetroMarkers() {
   const disruptions = metroAlerts.filter(function (alert) { return alert.kind === 'disruption'; });
   const down = new Set();
   disruptions.forEach(function (alert) { alert.stations.forEach(function (id) { down.add(id); }); });
+  downStations = down;
 
   [metroLayer, metroIconLayer].forEach(function (group) {
     if (!group) { return; }
     group.eachLayer(function (layer) {
       const lines = layer.feature.properties.lines.split(' / ');
       const isDown = down.has(layer.feature.properties.metro_id);
-      if (layer.setIcon) { layer.setIcon(metroIcon(lines, isDown)); } else { layer.setStyle(metroDotStyle(lines, isDown)); }
+      if (layer.setIcon) { layer.setIcon(metroIcon(lines, isDown)); }
+      else { layer.setStyle(metroDotStyle(lines, isDown, !!selection && !inSelection(layer))); }
     });
   });
 
@@ -445,8 +503,59 @@ function selectArea(latlng, radius, label) {
       color: '#111111', weight: 1.5, dashArray: '4 4', fill: false
     }).addTo(map);
   }
+  placeMoveHandle(latlng);
   refilter();
   map.fitBounds(latlng.toBounds(radius * 2), { padding: [20, 20], animate: false });
+}
+
+// ---- Move the circle (Morphocode-style): drag the round handle in its middle -------------------------------
+// The cursor becomes a four-way "move" cross over the handle. Everything inside the circle updates while it moves.
+// Keyboard: Tab to the handle, then the arrow keys move the circle 50 m (Shift: 200 m).
+function placeMoveHandle(latlng) {
+  if (moveHandle) { moveHandle.setLatLng(latlng); return; }
+  moveHandle = L.marker(latlng, {
+    draggable: true,
+    keyboard: true,
+    title: 'Drag to move the circle (or use the arrow keys)',
+    alt: 'Move the circle',
+    zIndexOffset: 2000,
+    icon: L.divIcon({
+      className: 'move-handle',
+      iconSize: [30, 30],
+      html: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" ' +
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg>'
+    })
+  }).addTo(map);
+  moveHandle.on('dragstart', function () { map.closePopup(); document.body.classList.add('moving-circle'); });
+  moveHandle.on('drag', function () { moveCircleTo(moveHandle.getLatLng()); });
+  moveHandle.on('dragend', function () { document.body.classList.remove('moving-circle'); finishMove(); });
+  moveHandle.getElement().addEventListener('keydown', function (e) {
+    const step = e.shiftKey ? 200 : 50;
+    const dir = { ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    if (!dir) { return; }
+    e.preventDefault();
+    const c = moveHandle.getLatLng();
+    const next = L.latLng(c.lat + dir[0] * step / 111320, c.lng + dir[1] * step / (111320 * Math.cos(c.lat * Math.PI / 180)));
+    moveHandle.setLatLng(next);
+    moveCircleTo(next);
+    finishMove();
+  });
+}
+
+function moveCircleTo(latlng) {
+  if (!selection) { return; }
+  selection.latlng = latlng;
+  selectCircle.setLatLng(latlng);
+  refilter();   // the BIXI stations, land patches, lists and the métro network inside the circle
+}
+
+function finishMove() {
+  if (!selection) { return; }
+  selection.label = 'this spot';
+  setSliderMax(selection.latlng);
+  refilter();
+  setFindMessage('Showing ' + distanceText(selection.radius) + ' around this spot. Drag the circle’s middle to move it.');
 }
 
 function selectMetro(layer) {
@@ -504,6 +613,26 @@ const bixiFile = getJSON('../data/bixi_stations.geojson').catch(function (err) {
   console.error(err);
   return null;
 });
+
+// Bus routes and stops (from the STM GTFS feed, made in the bus data step): optional, and the map does not wait for them.
+// Only the part inside the chosen circle is drawn (see updateBusNetwork).
+Promise.all([getJSON('../data/bus_routes.geojson'), getJSON('../data/bus_stops.geojson')])
+  .then(function (results) {
+    busRoutes = results[0].features.map(function (f) {
+      const pts = f.geometry.coordinates.map(function (c) { return CRS.project(L.latLng(c[1], c[0])); });
+      return { route: f.properties.route, pts: pts, bounds: L.bounds(pts) };
+    });
+    busStops = results[1].features.map(function (f) {
+      const c = f.geometry.coordinates;
+      return { latlng: L.latLng(c[1], c[0]), p: CRS.project(L.latLng(c[1], c[0])) };
+    });
+    scheduleOverview();   // a circle may already be chosen
+  })
+  .catch(function (err) {
+    console.error(err);
+    busFailed = true;
+    scheduleOverview();
+  });
 
 Promise.all([bixiFile, metroFile])
   .then(function (results) {
@@ -629,17 +758,39 @@ function addControls() {
   };
   toggle.addTo(map);
 
-  const legend = L.control({ position: 'topright' });   // added after "I want to...", so it sits right below it
+  // Layer switches, in their own always-open panel under "I want to...": each one shows or hides that layer
+  // on the map (the side panel's numbers stay).
+  const layers = L.control({ position: 'topright' });
+  layers.onAdd = function () {
+    const div = L.DomUtil.create('div', 'panel layers-panel');
+    div.setAttribute('role', 'group');
+    div.setAttribute('aria-labelledby', 'layers-title');
+    div.innerHTML = '<strong id="layers-title">Show on the map</strong>' +
+      '<label class="switch"><input type="checkbox" role="switch" data-layer="bixi" checked> Bixi stations</label>' +
+      '<label class="switch"><input type="checkbox" role="switch" data-layer="metro" checked> Métro</label>' +
+      '<label class="switch"><input type="checkbox" role="switch" data-layer="bus" checked> Bus</label>';
+    div.addEventListener('change', function (e) {
+      if (e.target.dataset.layer) { setLayerShown(e.target.dataset.layer, e.target.checked); }
+    });
+    L.DomEvent.disableClickPropagation(div);
+    L.DomEvent.disableScrollPropagation(div);
+    return div;
+  };
+  layers.addTo(map);
+
+  const legend = L.control({ position: 'topright' });   // added after the switches, so it sits right below them
   legend.onAdd = function () {
     return collapsiblePanel('panel legend', '<strong id="legend-title">Bikes available</strong>',
       classes.map(function (c) {
         return '<span class="patch-key" style="background:' + c.colour + '"></span>' + c.label;
       }).join('<br>') +
       '<br><span class="patch-key" style="background:' + METRO_LAND + '"></span>Land nearest a métro station' +
-      '<br><span class="metro-key round"></span>Metro station (white: transfer)' +
-      (isPhone ? '<br><span class="metro-key">M</span>Metro station, zoomed in' : '') +
+      '<br><span class="line-key network"></span>Métro line, in its STM colour' +
+      '<br><span class="ring-key"></span>Métro station (black ring: transfer)' +
+      (isPhone ? '<br><span class="metro-key">M</span>Métro station, zoomed in' : '') +
       '<br><span class="down-key round"></span>Station affected by a disruption' +
       '<br><span class="area-key"></span>Your walking distance' +
+      '<br><span class="bus-key"></span>Bus route and stop (inside your circle)' +
       '<br><span class="line-key"></span>Disrupted stretch of line' +
       '<br><span class="line-key dashed"></span>Disruption, stations unknown');
   };
@@ -834,6 +985,7 @@ const START_MAX_WALK_M = maxWalkM;
 function resetMap() {
   selection = null;
   if (selectCircle) { map.removeLayer(selectCircle); selectCircle = null; }
+  if (moveHandle) { map.removeLayer(moveHandle); moveHandle = null; }
   if (routeLayer) { routeLayer.clearLayers(); }
   tripEnds = [];
   if (locateDot) { map.removeLayer(locateDot); locateDot = undefined; }
@@ -1000,6 +1152,8 @@ function updateOverview() {
   document.getElementById('overview-empty').hidden = !empty;
   document.getElementById('overview').hidden = empty;
   document.getElementById('modes-block').hidden = empty;
+  document.getElementById('right-now-block').hidden = empty;
+  updateNetwork();
   if (empty) { return; }
 
   const patches = landPatches(selection.latlng, selection.radius);
@@ -1051,6 +1205,143 @@ function updateOverview() {
   now.appendChild(listItem(METRO_LAND, metros.length
     ? 'Métro: ' + metros.map(function (m) { return m.feature.properties.metro_name; }).join(', ')
     : 'Métro stations', metros.length));
+}
+
+// ---- Métro network inside the circle (after Morphocode's "Subway network") ---------------------------------
+// On the map: the parts of each line inside the circle are drawn bold and the rest of the line fades back.
+// In the side panel: how many lines and stations are inside, with a chip for each line and station.
+const LINE_NUMBERS = { Green: '1', Orange: '2', Yellow: '4', Blue: '5' };
+
+// The parts of the straight segment a-b (Web Mercator metres) inside the circle (centre c, radius r), as [from, to].
+function segmentInCircle(a, b, c, r) {
+  const dx = b.x - a.x, dy = b.y - a.y, fx = a.x - c.x, fy = a.y - c.y;
+  const A = dx * dx + dy * dy, B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - r * r;
+  const disc = B * B - 4 * A * C;
+  if (A === 0 || disc <= 0) { return null; }
+  const s = Math.sqrt(disc);
+  const t1 = Math.max(0, (-B - s) / (2 * A)), t2 = Math.min(1, (-B + s) / (2 * A));
+  if (t1 >= t2) { return null; }
+  return [L.point(a.x + t1 * dx, a.y + t1 * dy), L.point(a.x + t2 * dx, a.y + t2 * dy)];
+}
+
+// ---- Bus network inside the circle (after Morphocode's "Bus network") ---------------------------------------
+// On the map: thin blue routes and small blue stops, only inside the circle (under the métro lines).
+// In the side panel: how many routes and stops are inside, with a chip for each route number.
+function updateBusNetwork() {
+  const block = document.getElementById('bus-block');
+  if (!busLayer) {
+    const pane = map.createPane('busNetwork');
+    pane.style.zIndex = 345;   // under the métro lines (350)
+    if (!layerShown.bus) { pane.style.display = 'none'; }   // switched off before the first circle
+    busLayer = L.layerGroup().addTo(map);
+  }
+  busLayer.clearLayers();
+  block.hidden = !selection;
+  if (!selection) { return; }
+  const msg = document.getElementById('bus-msg');
+  if (busFailed || !busRoutes) {
+    document.getElementById('bus-routes').textContent = '–';
+    document.getElementById('bus-stops').textContent = '–';
+    document.getElementById('bus-chips').replaceChildren();
+    msg.textContent = busFailed ? 'The bus routes could not be loaded.' : 'Loading the bus routes...';
+    return;
+  }
+  msg.textContent = '';
+
+  const c = CRS.project(selection.latlng);
+  const r = selection.radius / Math.cos(selection.latlng.lat * Math.PI / 180);   // ground metres -> Mercator metres
+  const box = L.bounds([c.x - r, c.y - r], [c.x + r, c.y + r]);
+  const routesInside = new Set();
+  const pieces = [];
+  busRoutes.forEach(function (bus) {
+    if (!box.intersects(bus.bounds)) { return; }
+    let found = false;
+    for (let i = 1; i < bus.pts.length; i++) {
+      const piece = segmentInCircle(bus.pts[i - 1], bus.pts[i], c, r);
+      if (piece) { pieces.push(piece.map(function (p) { return CRS.unproject(p); })); found = true; }
+    }
+    if (found) { routesInside.add(bus.route); }
+  });
+  if (pieces.length) {
+    L.polyline(pieces, { pane: 'busNetwork', interactive: false, color: BUS_BLUE, weight: 1.5, opacity: 0.9 }).addTo(busLayer);
+  }
+  let stops = 0;
+  busStops.forEach(function (stop) {
+    const dx = stop.p.x - c.x, dy = stop.p.y - c.y;
+    if (dx * dx + dy * dy > r * r) { return; }
+    stops += 1;
+    L.circleMarker(stop.latlng, { pane: 'busNetwork', interactive: false, radius: 2.5, stroke: false, fillColor: BUS_BLUE, fillOpacity: 1 })
+      .addTo(busLayer);
+  });
+
+  document.getElementById('bus-routes').textContent = routesInside.size;
+  document.getElementById('bus-stops').textContent = stops;
+  const chips = document.getElementById('bus-chips');
+  chips.replaceChildren();
+  Array.from(routesInside).sort(function (a, b) { return parseInt(a, 10) - parseInt(b, 10) || a.localeCompare(b); })
+    .forEach(function (route) { chips.appendChild(Object.assign(document.createElement('li'), { className: 'chip', textContent: route })); });
+  if (!routesInside.size) { chips.appendChild(Object.assign(document.createElement('li'), { className: 'chip', textContent: 'None' })); }
+}
+
+function updateNetwork() {
+  updateBusNetwork();
+  const block = document.getElementById('metro-block');
+  if (!networkLayer) { block.hidden = true; return; }   // the métro file did not load
+  networkLayer.clearLayers();
+  const on = !!selection;
+  block.hidden = !on;
+  // With a circle chosen, the métro outside it fades back; the part inside is drawn bold below.
+  Object.keys(metroLinePolylines).forEach(function (line) {
+    metroLinePolylines[line].setStyle({ opacity: on ? 0.3 : 1 });
+    metroLineCasings[line].setStyle({ opacity: on ? 0.08 : 0.25 });
+  });
+  metroLayer.eachLayer(function (layer) {
+    layer.setStyle(metroDotStyle(layer.feature.properties.lines.split(' / '),
+      downStations.has(layer.feature.properties.metro_id), on && !inSelection(layer)));
+  });
+  if (!on) { return; }
+
+  const c = CRS.project(selection.latlng);
+  const r = selection.radius / Math.cos(selection.latlng.lat * Math.PI / 180);   // metres on the ground -> Mercator metres
+  const linesInside = [];
+  Object.keys(lineOrder).forEach(function (line) {
+    const pts = lineOrder[line].map(function (id) { return CRS.project(metroById[id].getLatLng()); });
+    const pieces = [];
+    for (let i = 1; i < pts.length; i++) {
+      const piece = segmentInCircle(pts[i - 1], pts[i], c, r);
+      if (piece) { pieces.push(piece.map(function (p) { return CRS.unproject(p); })); }
+    }
+    if (!pieces.length) { return; }
+    linesInside.push(line);
+    // The line's own STM colour, with a faint dark edge so it shows on the light grey basemap.
+    L.polyline(pieces, { pane: 'network', interactive: false, color: '#111111', weight: 6.5, opacity: 0.25, lineCap: 'round' })
+      .addTo(networkLayer);
+    L.polyline(pieces, { pane: 'network', interactive: false, color: lineColours[line], weight: 4.5, opacity: 1, lineCap: 'round' })
+      .addTo(networkLayer);
+  });
+
+  const stations = Object.keys(metroById).map(function (id) { return metroById[id]; }).filter(inSelection);
+  document.getElementById('net-lines').textContent = linesInside.length;
+  document.getElementById('net-stations').textContent = stations.length;
+
+  const lineChips = document.getElementById('net-line-chips');
+  lineChips.replaceChildren();
+  linesInside.forEach(function (line) {
+    const chip = document.createElement('li');
+    chip.className = 'chip line-chip';
+    chip.style.background = lineColours[line];
+    chip.textContent = LINE_NUMBERS[line] + ' ' + line;
+    lineChips.appendChild(chip);
+  });
+  if (!linesInside.length) { lineChips.appendChild(Object.assign(document.createElement('li'), { className: 'chip', textContent: 'None' })); }
+
+  const stationChips = document.getElementById('net-station-chips');
+  stationChips.replaceChildren();
+  stations.map(function (m) { return m.feature.properties.metro_name; }).sort(function (a, b) { return a.localeCompare(b, 'fr'); })
+    .forEach(function (name) {
+      stationChips.appendChild(Object.assign(document.createElement('li'), { className: 'chip', textContent: name }));
+    });
+  if (!stations.length) { stationChips.appendChild(Object.assign(document.createElement('li'), { className: 'chip', textContent: 'None' })); }
 }
 
 // Square metres as hectares with thousands separators: "1,017.15"

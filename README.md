@@ -10,32 +10,53 @@ GEOG 464, A2 MVP. Alesia Rambure-Keim.
 1. **Problem:** Right now the average commuter cannot easily find out whether it is more convenient to take a Bixi or the metro for a short distance, especially when there are delays in service or bikes are running out.
 2. **Audience:** The average commuter, especially in high-density areas where many types of transport come together.
 3. **Core action:** A commuter can see, right now, whether there are Bixi bikes (or free docks) at the stations within a 4-minute walk of their metro station.
-4. **Data:** BIXI's open GBFS feed (station locations, and live bikes and docks), and the STM's GTFS feed (the 68 metro stations and their lines).
-5. **Not a routing app:** This is not another routing app, but it can plan your trip. It does not show bus routes; it shows live availability and STM service notices for short distances so you can decide. Any other form of transportation is outside the scope of this tool.
+4. **Data:** BIXI's open GBFS feed (station locations, and live bikes and docks), and the STM's GTFS feed (the 68 metro stations and their lines, and the bus routes and stops).
+5. **Not a routing app:** This is not another routing app, but it can plan your trip. It shows bus routes and stops only inside the circle you choose, as context; it shows live availability and STM service notices for short distances so you can decide. Any other form of transportation is outside the scope of this tool.
+
+## What the website does now
+
+- **Home page:** opens first, with my drawing and three buttons. "Métro service" opens the map with the side panel, "Add info" opens the map ready to add a point, and "About this map" shows who it is for, why it matters and the sources.
+- **Choose a place:** your location, a métro station (click or search), or either end of a checked trip. A dashed circle shows how far you are willing to walk, set with the slider.
+- **Move the circle:** drag the round handle in its middle (or use the arrow keys). Everything inside updates as it moves.
+- **Inside the circle:** Bixi stations coloured by live bikes or free docks, the métro lines in their STM colours, and the bus routes and stops. The side panel counts the bus routes and stops and the métro lines and stations, with a chip for each.
+- **Land area (closed until opened):** "Want to learn about the transportation land area in your neighbourhood?" shows the land split by nearest station (on the map and as a donut chart), the top modes and what is available right now. It covers métro and Bixi only, not buses.
+- **Show on the map:** three switches turn the Bixi, métro and bus layers on or off.
+- **Check a trip:** the métro route between two places and the STM disruptions or notices on it.
+- **Add a point:** readers can mark a Bixi dock problem, a métro elevator or escalator that is out, or an unsafe bike route. Points are shared through Firebase and the person who added a point can delete it.
+- **Refresh:** the button beside "Show my location" puts the map back to how it opened. "← Home" returns to the home page.
 
 ## Folder
 
 ```
-bixi-metro-mvp/
+Project Folder/
   data/
     bixi_station_information.json  BIXI station list, saved from the GBFS feed on 2026-10-09
     stm_metro_stations.csv         68 metro stations from the STM GTFS (stops.txt), with their lines
     bixi_stations.geojson          written by the notebook: 1,088 stations + nearest metro and distance
     metro_stations.geojson         written by the notebook: 68 stations + Bixi stations and docks within 300 m
+    bus_routes.geojson             206 STM bus routes (one shape per direction), from the STM GTFS feed
+    bus_stops.geojson              8,558 STM bus stops, from the STM GTFS feed
   notebooks/
-    bixi_metro.ipynb               reads, cleans, joins, writes and checks the two GeoJSON files
+    bixi_metro.ipynb               reads, cleans, joins, writes and checks the Bixi and métro GeoJSON files
+  scripts/
+    make_bus_data.py               rebuilds the two bus files from a new STM GTFS download
   site/
-    index.html, style.css, app.js  the map page
+    index.html, style.css, app.js  the home page and the map
+    home.js                        switches between the home page and the map
+    memory.js                      "Add a point": saves readers' points in Firebase
+    images/home-drawing.png        my drawing on the home page
+  server.js                        local server; also passes the STM service-status request with the API key
   README.md
 ```
 
 ## How to run it
 
-1. Open the whole `bixi-metro-mvp` folder in VS Code (not just `site/`, because the page loads `../data/`).
+1. Open the whole project folder in VS Code (not just `site/`, because the page loads `../data/`).
 2. Run `notebooks/bixi_metro.ipynb` top to bottom. The last two cells should print `All checks passed` and `Metro file OK`.
 3. Install Node.js 20.6 or newer if it is not already installed.
 4. Create a `.env` file in the project folder (you can copy `.env.example`) and set `STM_API_KEY=your_stm_api_key`. Keep `.env` private; it is excluded from Git. The service-status endpoint uses the API key (`apiKey` request header); it does not require the separate API secret.
-5. In a terminal opened at the project folder, run `node --env-file=.env server.js` and open `http://localhost:3000`. The local server securely proxies the STM service-status request. The STM feed and BIXI availability refresh every 60 seconds.
+5. In a terminal opened at the project folder, run `node --env-file=.env server.js` and open `http://localhost:3000`. The home page opens first; press "Métro service" to open the map. The local server securely proxies the STM service-status request. The STM feed and BIXI availability refresh every 60 seconds.
+6. To update the bus routes and stops (the STM changes them each season), download the [STM GTFS zip](https://www.stm.info/sites/default/files/gtfs/gtfs_stm.zip), unzip it, and run `python3 scripts/make_bus_data.py <unzipped folder> data`.
 
 ## The pipeline
 
@@ -50,6 +71,9 @@ bixi-metro-mvp/
 |---|---|---|
 | Bixi stations and live availability | [BIXI Montréal GBFS feed], listed on [Données Québec](https://www.donneesquebec.ca/recherche/fr/dataset/89fdc53c-cf70-485f-ab1a-9b10044d9f15) | Creative Commons Attribution, © BIXI Montréal |
 | Metro stations and lines; live service status | [STM open data](https://www.stm.info/en/about/developers), listed on [Données Québec](https://www.donneesquebec.ca/recherche/fr/dataset/a0073997-3a02-4c34-8acf-758a2ee950f4) | CC BY 4.0, © Société de transport de Montréal |
+| Bus routes and stops | [STM GTFS feed](https://www.stm.info/en/about/developers) (downloaded 2026-12-02, made into GeoJSON by `scripts/make_bus_data.py`) | CC BY 4.0, © Société de transport de Montréal |
+| Readers' points ("Add a point") | Stored in Google Firebase (Firestore), project `a4-geog464-rambure` | Written by the map's readers |
+| Home page drawing | My own drawing | © Alesia Rambure-Keim |
 | Basemap | Esri World Light Gray Canvas (base and labels) | © Esri, HERE, Garmin, © OpenStreetMap contributors |
 | Address search (Check a trip) | [Nominatim](https://nominatim.org/), OpenStreetMap | © OpenStreetMap contributors, ODbL |
 
@@ -202,4 +226,5 @@ I would test the radius of the polygons next and integrate land-use data so that
 - Which file does the work, and one thing you understand about how it works, in your own words (A4 will ask this) 
   - The memory.js file is the file that does all of the 'remembering' work, and it reads and writes the cloud database. 
 
-** 
+## A4 AI disclosure (Claude Code)
+I used Claude Code (Claude Opus 5.5) in VS Code for A4. Following my instructions and reference images, it wrote the home page, the métro and bus layers, the movable circle and layer switches, converted STM bus data to GeoJSON, and tested changes in headless Chrome. I chose every feature and reviewed the results.

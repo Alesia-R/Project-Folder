@@ -28,18 +28,44 @@
          alt="Hand-drawn sketch: a person standing on a globe, with arrows pointing out in every direction and a dotted path circling around them.">
 
     <div class="home-card">
-      <p>Looking at the métro together with Bixi availability gives people faster access to real-time data, in one place, so they can pick the quickest option themselves.</p>
+      <p>Looking at different transportation availability gives people faster access to real-time data, in one place, so they can pick the quickest option themselves.</p>
       <button type="button" id="home-metro" class="home-pill dark">Métro service <span aria-hidden="true">&#8599;</span></button>
     </div>
   </section>
 
-  <!-- "About this map": the same text as in the side panel (copied in by home.js, so it is written only once) -->
+  <!-- "About this map": opened from the home screen (the only place this text lives) -->
   <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-dialog-title">
     <div class="about-dialog-head">
       <h2 id="about-dialog-title">About this map</h2>
       <button type="button" class="about-dialog-close" aria-label="Close">&times;</button>
     </div>
-    <div id="about-dialog-body"></div>
+    <div id="about-dialog-body">
+    <!-- STORY: my words. -->
+    <h3>Who it is for</h3>
+    <p>The average commuter in Montréal, especially in high-density areas where many types of transport come together.</p>
+
+    <h3>Why it matters</h3>
+    <p>Right now the average commuter cannot easily find out whether it is more convenient to take a Bixi or the metro for a short distance, especially when there are delays in service or bikes are running out.</p>
+    <p>Looking at the metro together with Bixi availability gives people faster access to real-time data, in one place, so they can pick the quickest option themselves.</p>
+
+    <h3>What you can do here</h3>
+    <p>Choose <strong>take a bike</strong> or <strong>return a bike</strong> (top right of the map). Pick a place: your location, a metro station on the map, or the search in the side panel. Then set how far you are willing to walk with the slider. Inside the circle, each patch of land is coloured by its nearest station: blue for the métro, orange for Bixi (darker means more bikes or free docks right now).</p>
+
+    <h3>What this is not</h3>
+    <p>This is not another routing app, but it can plan your trip. It does not show bus routes; it shows live availability and STM service notices for short distances so you can decide. Any other form of transportation is outside the scope of this tool.</p>
+
+    <h3>Sources</h3>
+    <p class="small">
+      Bixi stations and live availability: <a href="https://gbfs.velobixi.com/gbfs/gbfs.json">BIXI Montréal GBFS feed</a>
+      (<a href="https://www.donneesquebec.ca/recherche/fr/dataset/89fdc53c-cf70-485f-ab1a-9b10044d9f15">Bixi on Données Québec</a>), © BIXI Montréal, Creative Commons Attribution.<br>
+      Metro stations: <a href="https://www.stm.info/en/about/developers">STM GTFS feed</a>
+      (<a href="https://www.donneesquebec.ca/recherche/fr/dataset/a0073997-3a02-4c34-8acf-758a2ee950f4">STM on Données Québec</a>), © Société de transport de Montréal.<br>
+      Basemap: Esri World Light Gray Canvas, © Esri, HERE, Garmin, © OpenStreetMap contributors.<br>
+      Bus routes and stops: <a href="https://www.stm.info/en/about/developers">STM GTFS feed</a>, © Société de transport de Montréal.<br>
+      Address search: <a href="https://nominatim.org/">Nominatim</a>, © OpenStreetMap contributors (ODbL).<br>
+      Layout inspired by the Morphocode Explorer.
+    </p>
+    </div>
   </dialog>
 
   <header>
@@ -104,7 +130,51 @@
         <p class="small">Picks the nearby métro stations with the least walking and riding (about 2 min a stop, 5 min a line change). Walking distances are straight lines, so the real walk can be longer. STM posts some notices days ahead, so check the date on each one.</p>
       </section>
 
-      <section class="block">
+      <!-- Bus network inside the circle (after Morphocode's "Bus network"); filled in by updateBusNetwork in app.js -->
+      <section class="block" id="bus-block" hidden aria-live="polite">
+        <h2 class="section-title net-title"><span class="net-dot bus" aria-hidden="true"></span>Bus network</h2>
+        <div class="stats net-stats">
+          <div>
+            <span class="stat-label">Bus routes</span>
+            <span class="stat-value" id="bus-routes">0</span>
+          </div>
+          <div>
+            <span class="stat-label">Bus stops</span>
+            <span class="stat-value" id="bus-stops">0</span>
+          </div>
+        </div>
+        <h3 class="sub-title">Route numbers</h3>
+        <ul id="bus-chips" class="chips"></ul>
+        <p id="bus-msg" class="small"></p>
+        <p class="small">Each route counts once, even when it runs both ways on different streets. Bus routes and stops: STM GTFS feed.</p>
+      </section>
+
+      <!-- Métro network inside the circle (after Morphocode's "Subway network"); filled in by updateNetwork in app.js -->
+      <section class="block" id="metro-block" hidden aria-live="polite">
+        <h2 class="section-title net-title"><span class="net-dot" aria-hidden="true"></span>Métro network</h2>
+        <div class="stats net-stats">
+          <div>
+            <span class="stat-label">Métro lines</span>
+            <span class="stat-value" id="net-lines">0</span>
+          </div>
+          <div>
+            <span class="stat-label">Métro stations</span>
+            <span class="stat-value" id="net-stations">0</span>
+          </div>
+        </div>
+        <h3 class="sub-title">Line names</h3>
+        <ul id="net-line-chips" class="chips"></ul>
+        <h3 class="sub-title">Stations</h3>
+        <ul id="net-station-chips" class="chips"></ul>
+        <p class="small">Drag the round handle in the middle of the circle to move it. Lines count when their track crosses the circle, even with no station inside.</p>
+      </section>
+
+      <!-- Land area and top modes: closed until the reader opens it -->
+      <details class="block land-details">
+        <summary class="land-summary">
+          <span>Want to learn about the transportation land area in your neighbourhood? (only about métro and Bixi data, not bus routes)</span>
+          <i class="arrow" aria-hidden="true"></i>
+        </summary>
         <h2 class="section-title">Transit overview</h2>
         <p id="overview-empty" class="small">Choose your location or a métro station to see the transit around it.</p>
         <div id="overview" hidden>
@@ -113,48 +183,22 @@
           <svg id="donut" viewBox="0 0 160 160" role="img" aria-label="Share of land by nearest station"></svg>
           <p class="small">Each patch of land inside the circle is coloured by the station nearest to it.</p>
         </div>
-      </section>
-
-      <section class="block" id="modes-block" hidden>
-        <h2 class="section-title">Top modes</h2>
-        <ul id="top-modes" class="mode-list"></ul>
-        <h3 class="sub-title">Right now, within <span class="walk-m">300</span> m</h3>
-        <ul id="right-now" class="mode-list"></ul>
-      </section>
+        <div id="modes-block" hidden>
+          <h2 class="section-title">Top modes</h2>
+          <ul id="top-modes" class="mode-list"></ul>
+        </div>
+        <!-- Right now: what is inside the circle (filled in by updateOverview in app.js) -->
+        <div id="right-now-block" hidden>
+          <h2 class="section-title">Right now, within <span class="walk-m">300</span> m</h2>
+          <ul id="right-now" class="mode-list"></ul>
+        </div>
+      </details>
 
       <section class="block">
         <h2 class="section-title">Live STM service status</h2>
         <p id="stm-updated" class="small">Loading STM service status...</p>
         <div id="stm-alerts" aria-live="polite"></div>
       </section>
-
-      <details class="block about">
-        <summary class="section-title">About this map</summary>
-        <!-- STORY: my words. -->
-        <h3>Who it is for</h3>
-        <p>The average commuter in Montréal, especially in high-density areas where many types of transport come together.</p>
-
-        <h3>Why it matters</h3>
-        <p>Right now the average commuter cannot easily find out whether it is more convenient to take a Bixi or the metro for a short distance, especially when there are delays in service or bikes are running out.</p>
-        <p>Looking at the metro together with Bixi availability gives people faster access to real-time data, in one place, so they can pick the quickest option themselves.</p>
-
-        <h3>What you can do here</h3>
-        <p>Choose <strong>take a bike</strong> or <strong>return a bike</strong> (top right of the map). Pick a place: your location, a metro station on the map, or the search above. Then set how far you are willing to walk with the slider. Inside the circle, each patch of land is coloured by its nearest station: blue for the métro, orange for Bixi (darker means more bikes or free docks right now).</p>
-
-        <h3>What this is not</h3>
-        <p>This is not another routing app, but it can plan your trip. It does not show bus routes; it shows live availability and STM service notices for short distances so you can decide. Any other form of transportation is outside the scope of this tool.</p>
-
-        <h3>Sources</h3>
-        <p class="small">
-          Bixi stations and live availability: <a href="https://gbfs.velobixi.com/gbfs/gbfs.json">BIXI Montréal GBFS feed</a>
-          (<a href="https://www.donneesquebec.ca/recherche/fr/dataset/89fdc53c-cf70-485f-ab1a-9b10044d9f15">Bixi on Données Québec</a>), © BIXI Montréal, Creative Commons Attribution.<br>
-          Metro stations: <a href="https://www.stm.info/en/about/developers">STM GTFS feed</a>
-          (<a href="https://www.donneesquebec.ca/recherche/fr/dataset/a0073997-3a02-4c34-8acf-758a2ee950f4">STM on Données Québec</a>), © Société de transport de Montréal.<br>
-          Basemap: Esri World Light Gray Canvas, © Esri, HERE, Garmin, © OpenStreetMap contributors.<br>
-          Address search: <a href="https://nominatim.org/">Nominatim</a>, © OpenStreetMap contributors (ODbL).<br>
-          Layout inspired by the Morphocode Explorer.
-        </p>
-      </details>
     </aside>
 
   </main>

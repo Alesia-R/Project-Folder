@@ -38,13 +38,8 @@
   document.getElementById('home-add').addEventListener('click', function () { go('add'); });
   document.getElementById('go-home').addEventListener('click', function () { go(''); });
 
-  // "About this map": a copy of the side panel's "About this map" text, so it is written in one place only.
+  // "About this map" pop-up (its text is in index.html, inside #about-dialog)
   const dialog = document.getElementById('about-dialog');
-  const about = document.querySelector('#panel .about');
-  const dialogBody = document.getElementById('about-dialog-body');
-  Array.prototype.forEach.call(about.children, function (el) {
-    if (el.tagName !== 'SUMMARY') { dialogBody.append(el.cloneNode(true)); }
-  });
   document.getElementById('home-about').addEventListener('click', function () { dialog.showModal(); });
   dialog.querySelector('.about-dialog-close').addEventListener('click', function () { dialog.close(); });
   dialog.addEventListener('click', function (e) { if (e.target === dialog) { dialog.close(); } });   // click outside the box
