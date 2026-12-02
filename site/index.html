@@ -10,9 +10,41 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="home-open">
+  <!-- HOME SCREEN: shown first, on top of the map. "Métro service" opens the map with the side panel;
+       "Add info" opens the map without it, ready to add a point. See home.js. -->
+  <section id="home" class="home" aria-labelledby="home-title">
+    <nav class="home-top">
+      <span class="home-brand">Where do you want to go?</span>
+      <div class="home-nav">
+        <button type="button" id="home-about" class="home-pill" aria-haspopup="dialog">About this map</button>
+        <button type="button" id="home-add" class="home-pill dark">Add info <span aria-hidden="true">&#8599;</span></button>
+      </div>
+    </nav>
+
+    <h2 id="home-title" class="home-title">Changing Our Perspective on Transportation . . . <span class="sub">Alternate forms of transportation in Montréal, live in one place.</span></h2>
+
+    <img class="home-drawing" src="images/home-drawing.png" width="1639" height="1231"
+         alt="Hand-drawn sketch: a person standing on a globe, with arrows pointing out in every direction and a dotted path circling around them.">
+
+    <div class="home-card">
+      <p>Looking at the métro together with Bixi availability gives people faster access to real-time data, in one place, so they can pick the quickest option themselves.</p>
+      <button type="button" id="home-metro" class="home-pill dark">Métro service <span aria-hidden="true">&#8599;</span></button>
+    </div>
+  </section>
+
+  <!-- "About this map": the same text as in the side panel (copied in by home.js, so it is written only once) -->
+  <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-dialog-title">
+    <div class="about-dialog-head">
+      <h2 id="about-dialog-title">About this map</h2>
+      <button type="button" class="about-dialog-close" aria-label="Close">&times;</button>
+    </div>
+    <div id="about-dialog-body"></div>
+  </dialog>
+
   <header>
-    <h1>Bixi or Métro? Alternate forms of transportation in Montréal</h1>
+    <button type="button" id="go-home" class="home-link">&larr; Home</button>
+    <h1 class="visually-hidden">Bixi or Métro? Alternate forms of transportation in Montréal</h1>   <!-- read by screen readers only -->
     <p id="status">Loading stations...</p>
     <button type="button" id="info-toggle" class="info-toggle" aria-expanded="false" aria-controls="status panel">More information</button>
   </header>
@@ -132,6 +164,7 @@
 
   <script src="memory.js"></script>
   <script>addMemory(map);</script>
+  <script src="home.js"></script>
 
 </body>
 </html>

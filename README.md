@@ -201,3 +201,5 @@ I would test the radius of the polygons next and integrate land-use data so that
   - The reader clears their own point by selecting the option to delete it (it gives an option). The reader loses that ability is they change browsers. 
 - Which file does the work, and one thing you understand about how it works, in your own words (A4 will ask this) 
   - The memory.js file is the file that does all of the 'remembering' work, and it reads and writes the cloud database. 
+
+** 
