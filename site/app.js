@@ -426,14 +426,14 @@ function updateMetroMarkers() {
     for (let i = 1; i < order.length; i++) {
       if (down.has(order[i - 1]) && down.has(order[i])) {
         L.polyline(latLngsFor([order[i - 1], order[i]]), {
-          pane: 'metroLines', color: '#d62728', weight: 7, interactive: false
+          pane: 'metroLines', color: '#ad1a1a', weight: 7, interactive: false
         }).addTo(disruptionLayer);
       }
     }
     const unplaced = disruptions.some(function (alert) { return alert.wholeLine && alert.lines.indexOf(line) > -1; });
     if (unplaced) {
       L.polyline(latLngsFor(order), {
-        pane: 'metroLines', color: '#d62728', weight: 3, dashArray: '8 8', interactive: false
+        pane: 'metroLines', color: '#ad1a1a', weight: 3, dashArray: '8 8', interactive: false
       }).addTo(disruptionLayer);
     }
   });
