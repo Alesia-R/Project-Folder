@@ -1081,11 +1081,11 @@ const HEX_MERC_M2 = 3 * Math.sqrt(3) / 2 * HEX_R * HEX_R;   // a whole hexagon, 
 const MIN_LAND_M2 = 5000;   // hexagons with less land than this (0.5 ha: a dock or a rock) are left out
 // Fewer stations = lighter blue. One hue, light to dark (checked with the dataviz palette validator).
 const densityClasses = [
-  { label: 'No stations', min: 0, max: 0, colour: '#84b9f3' },
-  { label: '1 to 5 stations', min: 1, max: 5, colour: '#519ced' },
-  { label: '6 to 12 stations', min: 6, max: 12, colour: '#2370cd' },
-  { label: '13 to 24 stations', min: 13, max: 24, colour: '#1757ac' },
-  { label: '25 or more stations', min: 25, max: Infinity, colour: '#0e3d7e' }
+  { label: 'No stations', min: 0, max: 0, colour: '#e6dee4' },
+  { label: '1 to 5 stations', min: 1, max: 5, colour: '#c3c3c3' },
+  { label: '6 to 12 stations', min: 6, max: 12, colour: '#878787' },
+  { label: '13 to 24 stations', min: 13, max: 24, colour: '#5b5b5b' },
+  { label: '25 or more stations', min: 25, max: Infinity, colour: '#101010' }
 ];
 let islandOutline = null;   // [{ rings, box }] in Web Mercator metres (first ring: the shore, then lakes); false if it failed
 let islandHexes = null;     // "q,r" -> { q, r, full, landM2, shapes, bus, metro, bixi }, once worked out
