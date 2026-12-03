@@ -112,7 +112,9 @@ main { flex: 1; min-height: 0; display: flex; }
 .land-summary .arrow { flex: none; width: 8px; height: 8px; margin: -4px 4px 0 0; border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink);
   transform: rotate(45deg); transition: transform .15s; }   /* points down when closed */
 .land-details[open] .land-summary { margin-bottom: 10px; }
-.land-details #modes-block, .land-details #right-now-block { margin-top: 18px; }
+.land-details[hidden] { display: none; }   /* main map only: hidden once a place is chosen */
+#island-msg:empty { display: none; }
+.land-details .net-stats { margin-bottom: 10px; }
 .land-details[open] .land-summary .arrow { transform: rotate(-135deg); margin-top: 4px; }   /* points up when open */
 .land-summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .land-summary .arrow { transition: none; } }
@@ -121,6 +123,9 @@ main { flex: 1; min-height: 0; display: flex; }
 .net-title { display: flex; align-items: center; gap: 8px; }
 .net-dot { box-sizing: border-box; width: 12px; height: 12px; border: 2.5px solid var(--ink); border-radius: 50%; background: #fff; }   /* a station ring */
 .net-dot.bus { border: 0; background: #2F3BD9; }   /* BUS_BLUE in app.js */
+.net-dot.bixi { border: 1px solid #4a4a4a; background: #EA9467; }   /* a Bixi dot, like the ones on the map */
+#bixi-msg:empty { display: none; }
+.legend .legend-sub { display: inline-block; margin-top: 6px; font-weight: 600; }
 .legend .bus-key { width: 14px; height: 0; border-radius: 0; vertical-align: 3px; border-top: 1.5px solid #2F3BD9; position: relative; }
 .legend .bus-key::after { content: ''; position: absolute; left: 5px; top: -3.5px; width: 5px; height: 5px; border-radius: 50%; background: #2F3BD9; }
 #bus-msg:empty { display: none; }

@@ -169,28 +169,71 @@
         <p class="small">Drag the round handle in the middle of the circle to move it. Lines count when their track crosses the circle, even with no station inside.</p>
       </section>
 
-      <!-- Land area and top modes: closed until the reader opens it -->
+      <!-- Bixi inside the circle, styled like the bus and métro networks; filled in by updateBixiBlock in app.js -->
+      <section class="block" id="bixi-block" hidden aria-live="polite">
+        <h2 class="section-title net-title"><span class="net-dot bixi" aria-hidden="true"></span>Bixi</h2>
+        <div class="stats net-stats">
+          <div>
+            <span class="stat-label">Bixi stations</span>
+            <span class="stat-value" id="bixi-stations">0</span>
+          </div>
+          <div>
+            <span class="stat-label">Bikes available</span>
+            <span class="stat-value" id="bixi-bikes">0</span>
+          </div>
+        </div>
+        <div class="stats net-stats">
+          <div>
+            <span class="stat-label">Electric bikes</span>
+            <span class="stat-value" id="bixi-ebikes">0</span>
+          </div>
+          <div>
+            <span class="stat-label">Free docks</span>
+            <span class="stat-value" id="bixi-docks">0</span>
+          </div>
+        </div>
+        <p id="bixi-msg" class="small"></p>
+      </section>
+
+      <!-- Island view (main map only, hidden once a place is chosen): transit density on 0.5 km hexagons.
+           Closed until the reader opens it; the hexagons show on the map only while it is open. Filled in by updateIslandView in app.js -->
       <details class="block land-details">
         <summary class="land-summary">
-          <span>Want to learn about the transportation land area in your neighbourhood? (only about métro and Bixi data, not bus routes)</span>
+          <span>Want to learn about the transportation land area on the island of Montréal? (métro and Bixi only, not bus routes)</span>
           <i class="arrow" aria-hidden="true"></i>
         </summary>
-        <h2 class="section-title">Transit overview</h2>
-        <p id="overview-empty" class="small">Choose your location or a métro station to see the transit around it.</p>
-        <div id="overview" hidden>
-          <span class="stat-label">Land area (ha)</span>
-          <span class="stat-value" id="land-area"></span>
-          <svg id="donut" viewBox="0 0 160 160" role="img" aria-label="Share of land by nearest station"></svg>
-          <p class="small">Each patch of land inside the circle is coloured by the station nearest to it.</p>
-        </div>
-        <div id="modes-block" hidden>
-          <h2 class="section-title">Top modes</h2>
-          <ul id="top-modes" class="mode-list"></ul>
-        </div>
-        <!-- Right now: what is inside the circle (filled in by updateOverview in app.js) -->
-        <div id="right-now-block" hidden>
-          <h2 class="section-title">Right now, within <span class="walk-m">300</span> m</h2>
-          <ul id="right-now" class="mode-list"></ul>
+        <h2 class="section-title">Transit density across the island</h2>
+        <p id="island-msg" class="small" aria-live="polite">Loading the stations...</p>
+        <div id="island-overview" hidden>
+          <div class="stats net-stats">
+            <div>
+              <span class="stat-label">Land area (ha)</span>
+              <span class="stat-value" id="land-area"></span>
+            </div>
+            <div>
+              <span class="stat-label">Hexagons</span>
+              <span class="stat-value" id="hex-count"></span>
+            </div>
+          </div>
+          <svg id="donut" viewBox="0 0 160 160" role="img" aria-label="Share of the island's land by stations per hexagon"></svg>
+          <h3 class="sub-title">Land by stations per hexagon</h3>
+          <ul id="density-list" class="mode-list"></ul>
+          <h3 class="sub-title">Stations counted</h3>
+          <div class="stats net-stats">
+            <div>
+              <span class="stat-label">Bus stops</span>
+              <span class="stat-value" id="island-bus">0</span>
+            </div>
+            <div>
+              <span class="stat-label">Métro</span>
+              <span class="stat-value" id="island-metro">0</span>
+            </div>
+            <div>
+              <span class="stat-label">Bixi</span>
+              <span class="stat-value" id="island-bixi">0</span>
+            </div>
+          </div>
+          <p class="small">The island is split into hexagons 0.5 km from centre to corner. Each one counts the stations inside it (bus stops, métro and Bixi stations), not the bikes or docks free right now. Light blue hexagons have few or no stations; dark blue ones have many. Point at a hexagon on the map to see its counts.</p>
         </div>
       </details>
 
