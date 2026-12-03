@@ -62,6 +62,7 @@
       (<a href="https://www.donneesquebec.ca/recherche/fr/dataset/a0073997-3a02-4c34-8acf-758a2ee950f4">STM on Données Québec</a>), © Société de transport de Montréal.<br>
       Basemap: Esri World Light Gray Canvas, © Esri, HERE, Garmin, © OpenStreetMap contributors.<br>
       Bus routes and stops: <a href="https://www.stm.info/en/about/developers">STM GTFS feed</a>, © Société de transport de Montréal.<br>
+      Island outline: <a href="https://donnees.montreal.ca/dataset/limites-terrestres">Limites terrestres</a>, © Ville de Montréal (open data).<br>
       Address search: <a href="https://nominatim.org/">Nominatim</a>, © OpenStreetMap contributors (ODbL).<br>
       Layout inspired by the Morphocode Explorer.
     </p>
@@ -199,7 +200,7 @@
            Closed until the reader opens it; the hexagons show on the map only while it is open. Filled in by updateIslandView in app.js -->
       <details class="block land-details">
         <summary class="land-summary">
-          <span>Want to learn about the transportation land area on the island of Montréal? (métro and Bixi only, not bus routes)</span>
+          <span>Want to learn about the transportation land area on the island of Montréal? (métro, Bixi and bus stops)</span>
           <i class="arrow" aria-hidden="true"></i>
         </summary>
         <h2 class="section-title">Transit density across the island</h2>
@@ -233,7 +234,7 @@
               <span class="stat-value" id="island-bixi">0</span>
             </div>
           </div>
-          <p class="small">The island is split into hexagons 0.5 km from centre to corner. Each one counts the stations inside it (bus stops, métro and Bixi stations), not the bikes or docks free right now. Light blue hexagons have few or no stations; dark blue ones have many. Point at a hexagon on the map to see its counts.</p>
+          <p class="small">The island is split into hexagons 0.5 km from centre to corner, cut to the shoreline. Each one counts the stations inside it (bus stops, métro and Bixi stations), not the bikes or docks free right now. Light blue hexagons have few or no stations; dark blue ones have many. Point at a hexagon on the map to see its counts.</p>
         </div>
       </details>
 

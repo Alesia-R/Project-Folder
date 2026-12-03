@@ -4,6 +4,9 @@
 // On phones, start zoomed in on downtown so the metro markers do not overlap (touch targets, WCAG 2.5.8).
 const isPhone = window.matchMedia('(max-width: 700px)').matches;
 const START_VIEW = isPhone ? { center: [45.505, -73.57], zoom: 14 } : { center: [45.52, -73.6], zoom: 12 };
+// A click on any dot (métro, Bixi, trip ends, your location, saved points) stays with that dot: it does not also count
+// as a click on the map, which (outside the circle) goes back to the starting view.
+L.CircleMarker.mergeOptions({ bubblingMouseEvents: false });
 const map = L.map('map', { preferCanvas: true })
   .setView(START_VIEW.center, START_VIEW.zoom);
 // Panes, bottom to top: coloured land patches, the dashed circle, metro lines, place labels, then the dots.
@@ -79,7 +82,6 @@ const lineOrder = {
 
 let mode = 'bikes';      // the one interaction: 'bikes' (I want to ride) or 'docks' (I want to park)
 let status = {};         // station_id -> live status
-let nearOnly = false;    // the filter: only BIXI stations within walking distance (walkM) of a metro
 let stationsLayer;       // the BIXI circles on the map (all of them, or only the near ones)
 let allStations = [];    // every BIXI circle, shown or not
 let metroLayer;          // metro stations as round dots (computers, and phones when zoomed out)
@@ -329,9 +331,11 @@ function showingIcons() {
 // ---- Layer switches ("Show on the map" in the "I want to..." panel) ----------------------------------------
 // Bixi: the station dots. Métro: lines, stations and disruption marks. Bus: the routes and stops inside the circle.
 // Lines live in their own panes, so hiding a pane hides them; the dots are layers added to or removed from the map.
-// On the main map all three start off, so the island hexagons are seen on their own until a switch is turned on.
-// Choosing a place turns them all on; "Refresh" turns them all off again.
-const layerShown = { bixi: false, metro: false, bus: false };
+// On the main map only the métro starts on (so its stations can be clicked); Bixi and bus stay off over the island
+// hexagons until switched on. Choosing a place turns all three on; "Refresh" goes back to the main-map setting.
+const MAIN_MAP_LAYERS = { bixi: false, metro: true, bus: false };
+const STATION_VIEW_LAYERS = { bixi: true, metro: true, bus: true };
+const layerShown = Object.assign({}, MAIN_MAP_LAYERS);
 
 function setLayerShown(name, on) {
   layerShown[name] = on;
@@ -347,12 +351,12 @@ function setLayerShown(name, on) {
   }
 }
 
-// Sets all three switches (and their checkboxes in the "Show on the map" panel) on or off.
-function setAllLayers(on) {
-  Object.keys(layerShown).forEach(function (name) {
+// Sets the three switches (and their checkboxes in the "Show on the map" panel), e.g. setLayers(MAIN_MAP_LAYERS).
+function setLayers(states) {
+  Object.keys(states).forEach(function (name) {
     const box = document.querySelector('.layers-panel input[data-layer="' + name + '"]');
-    if (box) { box.checked = on; }
-    setLayerShown(name, on);
+    if (box) { box.checked = states[name]; }
+    setLayerShown(name, states[name]);
   });
 }
 
@@ -465,11 +469,6 @@ function loadMetroStatus() {
     });
 }
 
-// "Only stations near a metro": the notebook saved each station's distance to its nearest metro.
-function passesNearFilter(layer) {
-  return !nearOnly || layer.feature.properties.metro_dist_m <= walkM;
-}
-
 function inSelection(layer) {
   return map.distance(selection.latlng, layer.getLatLng()) <= selection.radius;
 }
@@ -480,7 +479,6 @@ function refilter() {
   const waiting = !isPhone && !selection;
   allStations.forEach(function (layer) {
     if (waiting) { return; }
-    if (!passesNearFilter(layer)) { return; }
     if (!isPhone && !inSelection(layer)) { return; }
     stationsLayer.addLayer(layer);
   });
@@ -494,11 +492,9 @@ function refilter() {
     countEl.textContent = allStations.length + ' BIXI stations. Choose your location or a métro station to see them';
   } else if (!isPhone) {
     countEl.textContent = shown + ' BIXI station' + (shown === 1 ? '' : 's') + ' within ' + distanceText(selection.radius) +
-      ' of ' + selection.label + (nearOnly ? ' (only those near a metro)' : '');
+      ' of ' + selection.label;
   } else {
-    countEl.textContent = nearOnly
-      ? shown + ' of ' + allStations.length + ' stations within ' + walkM + ' m of a metro'
-      : allStations.length + ' stations';
+    countEl.textContent = allStations.length + ' stations';
   }
 }
 
@@ -506,7 +502,7 @@ function refilter() {
 function selectArea(latlng, radius, label) {
   const fromMainMap = !selection;
   selection = { latlng: latlng, radius: radius, label: label };
-  if (fromMainMap) { setAllLayers(true); }   // the station view shows Bixi, métro and bus (each can be switched off again)
+  if (fromMainMap) { setLayers(STATION_VIEW_LAYERS); }   // the station view shows Bixi, métro and bus (each can be switched off again)
   document.querySelector('.radius-box').hidden = false;   // the walking-distance slider appears with the first circle
   setSliderMax(latlng);                                     // the slider reaches the farthest station from here
   if (selectCircle) {
@@ -708,7 +704,7 @@ Promise.all([bixiFile, metroFile])
     if (metroLayer) { map.on('zoomend', updateMetroView); }
 
     addControls();
-    setAllLayers(!!selection);   // off on the main map (hides the métro lines drawn above); on if a place was already chosen
+    setLayers(selection ? STATION_VIEW_LAYERS : MAIN_MAP_LAYERS);   // a place may already be chosen before the stations load
     addLocateControl();
     setUpFindBox(metros);
     setUpTripCheck(metros);
@@ -755,17 +751,9 @@ function addControls() {
   toggle.onAdd = function () {
     const div = collapsiblePanel('panel', '<strong>I want to...</strong>',
       '<label><input type="radio" name="mode" value="bikes" checked> take a bike</label>' +
-      '<label><input type="radio" name="mode" value="docks"> return a bike</label>' +
-      '<hr><label><input type="checkbox" id="near-only"> Only stations near a metro (<span class="walk-m">' + walkM +
-      '</span> m)</label>');
+      '<label><input type="radio" name="mode" value="docks"> return a bike</label>');
     div.addEventListener('change', function (e) {
-      if (e.target.id === 'near-only') {
-        nearOnly = e.target.checked;
-        refilter();
-        return;
-      }
       mode = e.target.value;
-      document.getElementById('legend-title').textContent = mode === 'bikes' ? 'Bikes available' : 'Free docks';
       restyle();
       refilter();
     });
@@ -782,7 +770,7 @@ function addControls() {
     div.setAttribute('aria-labelledby', 'layers-title');
     div.innerHTML = '<strong id="layers-title">Show on the map</strong>' +
       '<label class="switch"><input type="checkbox" role="switch" data-layer="bixi"> Bixi stations</label>' +
-      '<label class="switch"><input type="checkbox" role="switch" data-layer="metro"> Métro</label>' +
+      '<label class="switch"><input type="checkbox" role="switch" data-layer="metro" checked> Métro</label>' +
       '<label class="switch"><input type="checkbox" role="switch" data-layer="bus"> Bus</label>';
     div.addEventListener('change', function (e) {
       if (e.target.dataset.layer) { setLayerShown(e.target.dataset.layer, e.target.checked); }
@@ -795,22 +783,26 @@ function addControls() {
 
   const legend = L.control({ position: 'topright' });   // added after the switches, so it sits right below them
   legend.onAdd = function () {
-    return collapsiblePanel('panel legend', '<strong id="legend-title">Bikes available</strong>',
+    // Reads "Legend" (closed to start); inside, a heading for each group of colours.
+    return collapsiblePanel('panel legend', '<strong>Legend</strong>',
+      '<strong class="legend-sub">Bixi availability</strong>' +
       classes.map(function (c) {
-        return '<span class="patch-key" style="background:' + c.colour + '"></span>' + c.label;
-      }).join('<br>') +
-      '<br><strong class="legend-sub">Island view: stations per hexagon</strong>' +
-      densityClasses.map(function (c) {
-        return '<br><span class="patch-key" style="background:' + c.colour + '"></span>' + c.label.replace(' stations', '');
+        return '<br><span class="patch-key" style="background:' + c.colour + '"></span>' + c.label;
       }).join('') +
+      '<br><strong class="legend-sub">Métro availability</strong>' +
       '<br><span class="line-key network"></span>Métro line, in its STM colour' +
       '<br><span class="ring-key"></span>Métro station (black ring: transfer)' +
       (isPhone ? '<br><span class="metro-key">M</span>Métro station, zoomed in' : '') +
       '<br><span class="down-key round"></span>Station affected by a disruption' +
-      '<br><span class="area-key"></span>Your walking distance' +
-      '<br><span class="bus-key"></span>Bus route and stop (inside your circle)' +
       '<br><span class="line-key"></span>Disrupted stretch of line' +
-      '<br><span class="line-key dashed"></span>Disruption, stations unknown');
+      '<br><span class="line-key dashed"></span>Disruption, stations unknown' +
+      '<br><strong class="legend-sub">Island view: stations per hexagon</strong>' +
+      densityClasses.map(function (c) {
+        return '<br><span class="patch-key" style="background:' + c.colour + '"></span>' + (c.max === 0 ? 'None' : c.label.replace(' stations', ''));
+      }).join('') +
+      '<br><strong class="legend-sub">Around your place</strong>' +
+      '<br><span class="area-key"></span>Your walking distance' +
+      '<br><span class="bus-key"></span>Bus route and stop (inside your circle)');
   };
   legend.addTo(map);
 }
@@ -1000,6 +992,11 @@ function updateWalkLabels() {
 const START_WALK_M = walkM;
 const START_MAX_WALK_M = maxWalkM;
 
+// A click on the map outside the circle does the same (clicks on dots, panels and popups do not count).
+map.on('click', function (e) {
+  if (selection && map.distance(e.latlng, selection.latlng) > selection.radius) { resetMap(); }
+});
+
 function resetMap() {
   selection = null;
   if (selectCircle) { map.removeLayer(selectCircle); selectCircle = null; }
@@ -1022,7 +1019,7 @@ function resetMap() {
   document.getElementById('walk-slider').value = positionFor(walkM);
   updateWalkLabels();
 
-  setAllLayers(false);   // the main map: the island hexagons on their own until a switch is turned on
+  setLayers(MAIN_MAP_LAYERS);   // the main map: métro on (clickable), Bixi and bus off
   if (stationsLayer) { refilter(); } else { scheduleOverview(); }
   map.setView(START_VIEW.center, START_VIEW.zoom);
   setFindMessage('The map is back to where it started.');
@@ -1058,7 +1055,7 @@ function updateBixiBlock() {
   }
   let stations = 0, bikes = 0, ebikes = 0, docks = 0;
   allStations.forEach(function (layer) {
-    if (!passesNearFilter(layer) || !inSelection(layer)) { return; }
+    if (!inSelection(layer)) { return; }
     stations += 1;
     const s = status[layer.feature.properties.station_id];
     if (s && s.is_installed && s.is_renting) {
@@ -1075,12 +1072,13 @@ function updateBixiBlock() {
 // Only on the main map (no place chosen), inside "Want to learn about the transportation land area...?".
 // The island is tiled with hexagons 500 m from centre to corner, and each one counts the stations inside it:
 // STM bus stops, métro stations and Bixi stations (the stations only, so live bikes and docks do not change it).
-// No outline of the island is loaded. A hexagon is land if it has a bus stop (the STM serves only the island), or if
-// such hexagons close it in on every side (Mount Royal, the airport); empty hexagons that reach the edge are water.
+// The island is the Ville de Montréal's land outline (data/montreal_island.geojson, made by scripts/make_island_data.py):
+// hexagons along the shore are cut to it, so the river is left out and the land areas add up to the island's.
 const HEX_R_M = 500;
 const HEX_K = 1 / Math.cos(45.55 * Math.PI / 180);   // Web Mercator metres per real metre, middle of the island
 const HEX_R = HEX_R_M * HEX_K;
-const HEX_M2 = 3 * Math.sqrt(3) / 2 * HEX_R_M * HEX_R_M;   // about 65 ha each
+const HEX_MERC_M2 = 3 * Math.sqrt(3) / 2 * HEX_R * HEX_R;   // a whole hexagon, in Web Mercator square metres
+const MIN_LAND_M2 = 5000;   // hexagons with less land than this (0.5 ha: a dock or a rock) are left out
 // Fewer stations = lighter blue. One hue, light to dark (checked with the dataviz palette validator).
 const densityClasses = [
   { label: 'No stations', min: 0, max: 0, colour: '#84b9f3' },
@@ -1089,10 +1087,30 @@ const densityClasses = [
   { label: '13 to 24 stations', min: 13, max: 24, colour: '#1757ac' },
   { label: '25 or more stations', min: 25, max: Infinity, colour: '#0e3d7e' }
 ];
-const HEX_SIDES = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
-let islandHexes = null;   // "q,r" -> { q, r, bus, metro, bixi }, once worked out
-let stationsLoaded = false;   // the BIXI and métro files have loaded (or failed)
+let islandOutline = null;   // [{ rings, box }] in Web Mercator metres (first ring: the shore, then lakes); false if it failed
+let islandHexes = null;     // "q,r" -> { q, r, full, landM2, shapes, bus, metro, bixi }, once worked out
+let stationsLoaded = false; // the BIXI and métro files have loaded (or failed)
 let hexTooltip;
+
+getJSON('../data/montreal_island.geojson')
+  .then(function (data) {
+    islandOutline = [];
+    data.features.forEach(function (f) {
+      const polys = f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [f.geometry.coordinates];
+      polys.forEach(function (poly) {
+        const rings = poly.map(function (ring) {
+          return ring.slice(0, -1).map(function (c) { return CRS.project(L.latLng(c[1], c[0])); });   // drop the repeated last point
+        });
+        islandOutline.push({ rings: rings, box: L.bounds(rings[0]) });
+      });
+    });
+    scheduleOverview();
+  })
+  .catch(function (err) {
+    console.error(err);
+    islandOutline = false;
+    scheduleOverview();
+  });
 
 function densityClass(n) {
   return densityClasses.find(function (c) { return n >= c.min && n <= c.max; });
@@ -1109,74 +1127,110 @@ function hexKey(latlng) {
   return rq + ',' + rr;
 }
 
+// The six corners of hexagon q,r in Web Mercator metres, anticlockwise.
 function hexCorners(q, r) {
   const cx = HEX_R * Math.sqrt(3) * (q + r / 2), cy = HEX_R * 1.5 * r;
   const corners = [];
   for (let i = 0; i < 6; i++) {
     const a = (60 * i - 30) * Math.PI / 180;
-    corners.push(CRS.unproject(L.point(cx + HEX_R * Math.cos(a), cy + HEX_R * Math.sin(a))));
+    corners.push(L.point(cx + HEX_R * Math.cos(a), cy + HEX_R * Math.sin(a)));
   }
   return corners;
 }
 
-function buildIslandHexes() {
-  const busCount = {};
-  busStops.forEach(function (stop) { const key = hexKey(stop.latlng); busCount[key] = (busCount[key] || 0) + 1; });
-  const keys = Object.keys(busCount);
-  const qs = keys.map(function (k) { return +k.split(',')[0]; }), rs = keys.map(function (k) { return +k.split(',')[1]; });
-  const q0 = Math.min.apply(null, qs) - 2, q1 = Math.max.apply(null, qs) + 2;
-  const r0 = Math.min.apply(null, rs) - 2, r1 = Math.max.apply(null, rs) + 2;
-  const inBox = function (q, r) { return q >= q0 && q <= q1 && r >= r0 && r <= r1; };
+function ringArea(ring) {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i], q = ring[(i + 1) % ring.length];
+    sum += p.x * q.y - q.x * p.y;
+  }
+  return Math.abs(sum) / 2;
+}
 
-  // Water: the empty hexagons reachable from the edge of the box without crossing a bus stop.
-  const water = new Set();
-  const queue = [];
-  for (let q = q0; q <= q1; q++) {
-    for (let r = r0; r <= r1; r++) {
-      const key = q + ',' + r;
-      if ((q === q0 || q === q1 || r === r0 || r === r1) && !busCount[key]) { water.add(key); queue.push([q, r]); }
+// The part of `ring` inside the convex, anticlockwise polygon `clip` (Sutherland-Hodgman).
+function clipToConvex(ring, clip) {
+  let out = ring;
+  for (let i = 0; i < clip.length && out.length; i++) {
+    const a = clip[i], b = clip[(i + 1) % clip.length];
+    const side = function (p) { return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); };   // >= 0: inside
+    const input = out;
+    out = [];
+    for (let j = 0; j < input.length; j++) {
+      const p = input[j], q = input[(j + 1) % input.length];
+      const sp = side(p), sq = side(q);
+      if (sp >= 0) { out.push(p); }
+      if ((sp >= 0) !== (sq >= 0)) {
+        const t = sp / (sp - sq);
+        out.push(L.point(p.x + t * (q.x - p.x), p.y + t * (q.y - p.y)));
+      }
     }
   }
-  while (queue.length) {
-    const h = queue.pop();
-    HEX_SIDES.forEach(function (d) {
-      const q = h[0] + d[0], r = h[1] + d[1], key = q + ',' + r;
-      if (inBox(q, r) && !water.has(key) && !busCount[key]) { water.add(key); queue.push([q, r]); }
+  return out;
+}
+
+// Is p (Web Mercator) on the island? Even-odd rule over each piece's shore and lakes.
+function onIsland(p) {
+  return islandOutline.some(function (piece) {
+    if (!piece.box.contains(p)) { return false; }
+    let inside = false;
+    piece.rings.forEach(function (ring) {
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const a = ring[i], b = ring[j];
+        if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) { inside = !inside; }
+      }
     });
-  }
+    return inside;
+  });
+}
 
-  // Land: everything else, minus stray bits of fewer than 3 hexagons (a stop just off the island).
-  const land = {};
-  for (let q = q0; q <= q1; q++) {
-    for (let r = r0; r <= r1; r++) {
-      const key = q + ',' + r;
-      if (!water.has(key)) { land[key] = { q: q, r: r, bus: busCount[key] || 0, metro: 0, bixi: 0 }; }
-    }
-  }
-  const seen = new Set();
-  Object.keys(land).forEach(function (start) {
-    if (seen.has(start)) { return; }
-    const part = [start], stack = [start];
-    seen.add(start);
-    while (stack.length) {
-      const h = land[stack.pop()];
-      HEX_SIDES.forEach(function (d) {
-        const key = (h.q + d[0]) + ',' + (h.r + d[1]);
-        if (land[key] && !seen.has(key)) { seen.add(key); part.push(key); stack.push(key); }
+function buildIslandHexes() {
+  const S3 = Math.sqrt(3);
+  const all = L.bounds(islandOutline.map(function (piece) { return piece.box.min; })
+    .concat(islandOutline.map(function (piece) { return piece.box.max; })));
+  const hexes = {};
+  const r0 = Math.floor(all.min.y / (1.5 * HEX_R)) - 1, r1 = Math.ceil(all.max.y / (1.5 * HEX_R)) + 1;
+  for (let r = r0; r <= r1; r++) {
+    const q0 = Math.floor(all.min.x / (S3 * HEX_R) - r / 2) - 1, q1 = Math.ceil(all.max.x / (S3 * HEX_R) - r / 2) + 1;
+    for (let q = q0; q <= q1; q++) {
+      const corners = hexCorners(q, r);
+      const box = L.bounds(corners);
+      let land = 0;
+      const shapes = [];   // the land inside this hexagon: [shore, lake, ...] per piece of island
+      islandOutline.forEach(function (piece) {
+        if (!piece.box.intersects(box)) { return; }
+        const shore = clipToConvex(piece.rings[0], corners);
+        if (shore.length < 3) { return; }
+        const shape = [shore];
+        land += ringArea(shore);
+        piece.rings.slice(1).forEach(function (lake) {
+          const water = clipToConvex(lake, corners);
+          if (water.length >= 3) { land -= ringArea(water); shape.push(water); }
+        });
+        shapes.push(shape);
       });
+      const centre = CRS.unproject(L.point(HEX_R * S3 * (q + r / 2), HEX_R * 1.5 * r));
+      const k = 1 / Math.cos(centre.lat * Math.PI / 180);
+      const landM2 = land / (k * k);   // Web Mercator square metres -> real square metres here
+      if (landM2 < MIN_LAND_M2) { continue; }
+      const full = land >= HEX_MERC_M2 * 0.999;
+      hexes[q + ',' + r] = {
+        q: q, r: r, full: full, landM2: landM2, bus: 0, metro: 0, bixi: 0,
+        shapes: (full ? [[corners]] : shapes).map(function (shape) {
+          return shape.map(function (ring) { return ring.map(function (p) { return CRS.unproject(p); }); });
+        })
+      };
     }
-    if (part.length < 3) { part.forEach(function (key) { delete land[key]; }); }
-  });
+  }
 
-  Object.keys(metroById).forEach(function (id) {
-    const hex = land[hexKey(metroById[id].getLatLng())];
-    if (hex) { hex.metro += 1; }
-  });
-  allStations.forEach(function (layer) {
-    const hex = land[hexKey(layer.getLatLng())];
-    if (hex) { hex.bixi += 1; }
-  });
-  return land;
+  // Count the stations on the island (along the shore, only those on land, not across the river).
+  const count = function (latlng, field) {
+    const hex = hexes[hexKey(latlng)];
+    if (hex && (hex.full || onIsland(CRS.project(latlng)))) { hex[field] += 1; }
+  };
+  (busStops || []).forEach(function (stop) { count(stop.latlng, 'bus'); });
+  Object.keys(metroById).forEach(function (id) { count(metroById[id].getLatLng(), 'metro'); });
+  allStations.forEach(function (layer) { count(layer.getLatLng(), 'bixi'); });
+  return hexes;
 }
 
 function hexTotal(hex) { return hex.bus + hex.metro + hex.bixi; }
@@ -1185,21 +1239,22 @@ function drawIsland() {
   if (!patchLayer) { patchLayer = L.layerGroup().addTo(map); }
   const byClass = densityClasses.map(function (c) { return { label: c.label, colour: c.colour, area: 0 }; });
   const totals = { bus: 0, metro: 0, bixi: 0 };
+  let total = 0;
   const keys = Object.keys(islandHexes);
   keys.forEach(function (key) {
     const hex = islandHexes[key];
     const cls = densityClass(hexTotal(hex));
-    byClass[densityClasses.indexOf(cls)].area += HEX_M2;
+    byClass[densityClasses.indexOf(cls)].area += hex.landM2;
+    total += hex.landM2;
     totals.bus += hex.bus; totals.metro += hex.metro; totals.bixi += hex.bixi;
-    L.polygon(hexCorners(hex.q, hex.r), {
+    L.polygon(hex.shapes, {
       pane: 'patches', interactive: false, color: '#ffffff', weight: 1, fillColor: cls.colour, fillOpacity: 0.8
     }).addTo(patchLayer);
   });
 
-  const total = keys.length * HEX_M2;
   document.getElementById('land-area').textContent = Math.round(total / 10000).toLocaleString('en-CA');
   document.getElementById('hex-count').textContent = keys.length.toLocaleString('en-CA');
-  document.getElementById('island-bus').textContent = totals.bus.toLocaleString('en-CA');
+  document.getElementById('island-bus').textContent = busFailed ? '–' : totals.bus.toLocaleString('en-CA');
   document.getElementById('island-metro').textContent = totals.metro.toLocaleString('en-CA');
   document.getElementById('island-bixi').textContent = bixiMissing ? '–' : totals.bixi.toLocaleString('en-CA');
   drawDonut(byClass.filter(function (c) { return c.area > 0; }), total);
@@ -1217,7 +1272,8 @@ function drawIsland() {
     const hex = open && islandHexes[hexKey(e.latlng)];
     if (!hex) { map.closeTooltip(hexTooltip); return; }
     hexTooltip.setLatLng(e.latlng).setContent('<strong>' + hexTotal(hex) + ' station' + (hexTotal(hex) === 1 ? '' : 's') +
-      '</strong><br>' + hex.bus + ' bus stop' + (hex.bus === 1 ? '' : 's') + ', ' + hex.metro + ' métro, ' + hex.bixi + ' Bixi');
+      '</strong><br>' + hex.bus + ' bus stop' + (hex.bus === 1 ? '' : 's') + ', ' + hex.metro + ' métro, ' + hex.bixi + ' Bixi' +
+      (hex.full ? '' : '<br>' + Math.round(hex.landM2 / 10000) + ' ha of land (on the shore)'));
     if (!map.hasLayer(hexTooltip)) { map.openTooltip(hexTooltip); }
   });
   map.on('mouseout', function () { map.closeTooltip(hexTooltip); });
@@ -1234,11 +1290,12 @@ function updateIslandView() {
   }
   if (islandHexes) { return; }   // worked out once: it counts stations, which do not change
   const msg = document.getElementById('island-msg');
-  if (busFailed) { msg.textContent = 'The bus stops could not be loaded, so the island view cannot be drawn.'; return; }
-  if (!busStops || !stationsLoaded) { msg.textContent = 'Loading the stations...'; return; }
+  if (islandOutline === false) { msg.textContent = 'The outline of the island could not be loaded, so the island view cannot be drawn.'; return; }
+  if (!islandOutline || !stationsLoaded || (!busStops && !busFailed)) { msg.textContent = 'Loading the stations...'; return; }
   islandHexes = buildIslandHexes();
   drawIsland();
-  msg.textContent = bixiMissing ? 'The BIXI stations could not be loaded, so they are not counted.' : '';
+  const missing = [busFailed && 'bus stops', bixiMissing && 'BIXI stations'].filter(Boolean);
+  msg.textContent = missing.length ? 'The ' + missing.join(' and ') + ' could not be loaded, so they are not counted.' : '';
   document.getElementById('island-overview').hidden = false;
 }
 
